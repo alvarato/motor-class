@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Deutsch Trainer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:light dark;--bg:#faf8f4;--card:#fff;--tx:#222;--mut:#666;--ac:#b8352b;--ok:#1f7a3d;--okb:#e3f4e8;--bad:#b3261e;--badb:#fbe6e4;--bd:#ddd6ca;--chip:#f0ebe1}
+@media (prefers-color-scheme:dark){:root{--bg:#1a1917;--card:#24221f;--tx:#eee;--mut:#a9a396;--ac:#ef7b6f;--ok:#6fd08c;--okb:#1d3325;--bad:#ff8f87;--badb:#3a1f1d;--bd:#3b3832;--chip:#312e29}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+main{max-width:780px;margin:0 auto;padding:16px}
+h1{font-size:1.6rem;margin:.2em 0}h2{font-size:1.15rem;margin:0 0 .5em;color:var(--ac)}
+.sub{color:var(--mut);margin:.2em 0 .8em}
+section{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin:14px 0}
+button{font:inherit;cursor:pointer;border:1px solid var(--bd);background:var(--chip);color:var(--tx);border-radius:8px;padding:7px 12px}
+button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+button.sp{padding:1px 8px;font-size:.85rem}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:.6em 0}
+label{cursor:pointer;margin-right:8px}
+#txt p{font-size:1.08rem;margin:.7em 0}
+.w{cursor:pointer;border-radius:3px}.w:hover{background:var(--chip)}
+#txt.blur .w{filter:blur(6px);user-select:none}
+.tip{background:var(--chip);border-left:4px solid var(--ac);padding:6px 10px;border-radius:6px;margin:8px 0;font-size:.95rem}
+.gl{font-size:.9rem;color:var(--mut);border-top:1px dashed var(--bd);padding-top:8px;margin-top:8px}
+.item{padding:10px 0;border-top:1px solid var(--bd)}.its .item:first-child{border-top:0}
+input[type=text]{width:100%;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);margin-top:6px}
+select{font:inherit;padding:4px;border-radius:6px;background:var(--bg);color:var(--tx);border:1px solid var(--bd);max-width:100%}
+.fb{display:none;font-size:.92rem;margin-top:4px;padding:4px 8px;border-radius:6px}
+.fb.ok{display:block;background:var(--okb);color:var(--ok)}.fb.no{display:block;background:var(--badb);color:var(--bad)}.fb.sol{display:block;background:var(--chip)}
+.hn{font-size:.9rem;color:var(--mut);margin-top:4px}
+.tag{font-size:.78rem;background:var(--ac);color:#fff;border-radius:6px;padding:1px 7px;margin-left:6px}
+.pool,.ans{display:flex;flex-wrap:wrap;gap:6px;min-height:42px;padding:6px;border-radius:8px;margin-top:4px}
+.pool{background:var(--chip)}.ans{border:2px dashed var(--bd)}
+.sc,.sc2{font-weight:600}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.card{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--chip);cursor:pointer}
+.bk{display:none;margin-top:6px;color:var(--ac)}.card.f .bk{display:block}
+details{margin:6px 0}summary{cursor:pointer}
+#statbox{display:none;margin-top:8px;font-size:.92rem}
+textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>Deutsch Trainer</h1>
+<p class="sub" id="tema">Sube un archivo de sesión (.json) para empezar.</p>
+<div class="row">
+<button class="p" id="up">📂 Subir sesión (JSON)</button>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<button id="stats">📊 Progreso y errores</button>
+</div>
+<div class="tip" id="statbox"></div>
+<div id="app"></div>
+<textarea id="ta" hidden readonly></textarea>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const norm=s=>(s||'').toLowerCase().replace(/[.,!?¿¡;:"„“”]/g,'').replace(/\s+/g,' ').trim();
+const strip=s=>(s||'').replace(/[.,!?¿¡;:"„“”]/g,'').replace(/\s+/g,' ').trim();
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const LS={get:(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const sh=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const CATS=['Posición 0 (no cambia el orden)','Inversión (verbo en 2.ª posición)','Verbo al final'];
+let S=null,secs=[],u=0,sid=0,GL={};
+
+/* ---------- Audio ---------- */
+function say(t,r){if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const x=new SpeechSynthesisUtterance(t);x.lang='de-DE';const v=speechSynthesis.getVoices().find(v=>v.lang&&v.lang.replace('_','-').startsWith('de'));if(v)x.voice=v;x.rate=r;speechSynthesis.speak(x)}
+const rate=()=>+(document.querySelector('input[name=spd]:checked')||{value:1}).value;
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-say]');
+ if(b){say(b.dataset.say,b.dataset.r?+b.dataset.r:rate());return}
+ const w=e.target.closest('.w');
+ if(w&&!$('txt').classList.contains('blur')){const k=w.textContent.replace(/[.,!?;:"„“”]/g,'').toLowerCase();$('tip').textContent=w.textContent+' → '+(GL[k]||'(sin traducción en el glosario)')}
+});
+
+/* ---------- Utilidades ---------- */
+function copy(t){const ta=$('ta');ta.hidden=false;ta.value=t;ta.select();try{navigator.clipboard.writeText(t).catch(()=>document.execCommand('copy'))}catch(e){try{document.execCommand('copy')}catch(_){}}}
+function fb(o,c,m){const f=o.el.querySelector('.fb');f.className='fb '+c;f.textContent=m}
+function diag(a,o){const x=norm(a),y=norm(o.sol);
+ if(x.split(' ').length<2)return 'No es correcto.';
+ if(x.split(' ').sort().join(' ')===y.split(' ').sort().join(' '))return 'Las palabras están bien, pero el orden no (revisa la posición del verbo).';
+ if(/\bzu\b/.test(y)&&!/\bzu\b/.test(x))return 'Falta zu.';
+ if((/\b(hat|haben|habe|hatten)\b/.test(y)&&/\b(ist|sind|bin|war)\b/.test(x))||(/\b(ist|sind|bin)\b/.test(y)&&/\b(hat|haben|habe)\b/.test(x)))return 'Revisa el auxiliar (haben/sein).';
+ return 'No coincide con la solución.'}
+function dif(a,sol){const A=strip(a).split(' '),B=strip(sol).split(' ');return 'Debería ser: '+B.map((w,i)=>A[i]===w?w:'['+w+']').join(' ')+' (entre [ ] lo que falló)'}
+function saveErr(errs){const E=LS.get('de_err',{});errs.forEach(e=>{const k=e.q+'|'+e.sol;const r=E[k]||(E[k]={...e,n:0,last:0});if(r.last!==sid){r.n++;r.last=sid}});LS.set('de_err',E)}
+
+/* ---------- Secciones con ejercicios ---------- */
+function section(title,sub,fn){
+ const s={title,items:[]};secs.push(s);
+ const box=document.createElement('section');
+ box.innerHTML=`<h2>${title}</h2>${sub?`<p class="sub">${sub}</p>`:''}<div class="its"></div><div class="row"><button class="p b-c">Comprobar</button><button class="b-h">💡 Pista</button><button class="b-s">Ver solución</button><span class="sc"></span></div>`;
+ const its=box.querySelector('.its');
+ s.add=(html,o)=>{const d=document.createElement('div');d.className='item';d.innerHTML=html+'<div class="hn"></div><div class="fb"></div>';its.appendChild(d);o.el=d;s.items.push(o);return o};
+ s.sc=box.querySelector('.sc');
+ fn(s);
+ box.querySelector('.b-c').onclick=()=>check(s);
+ box.querySelector('.b-h').onclick=()=>s.items.forEach(o=>{const h=o.el.querySelector('.hn');h.textContent=h.textContent?'':'💡 '+(o.pista||'Repasa la regla de este ejercicio.')});
+ box.querySelector('.b-s').onclick=()=>s.items.forEach(o=>fb(o,'sol','Lösung: '+o.sol+(o.rule?' — '+o.rule:'')));
+ $('app').appendChild(box);
+}
+function check(s){
+ let n=0;const errs=[];
+ s.items.forEach(o=>{const a=o.get(),f=o.el.querySelector('.fb');
+  if(!a){f.className='fb';f.textContent='';return}
+  if(o.ok(a)){n++;fb(o,'ok','✓ ¡Richtig!')}
+  else{fb(o,'no','✗ '+(o.dict?dif(a,o.sol):diag(a,o))+(o.rule?' Regla: '+o.rule:''));errs.push({q:o.q||'',sol:o.sol,rule:o.rule||'',sec:s.title})}});
+ saveErr(errs);s.sc.textContent=n+'/'+s.items.length;s.last={n,t:s.items.length};return s.last}
+const eq=it=>a=>[it.solucion,...(it.aceptadas||[])].some(z=>norm(z)===norm(a));
+function tx(s,label,it,ok,tag){
+ const o=s.add(`<div>${label}${tag?`<span class="tag">${esc(tag)}</span>`:''}</div><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false">`,{q:it.frase||label,sol:it.solucion,rule:it.regla,pista:it.pista,ok});
+ const i=o.el.querySelector('input');o.get=()=>i.value.trim();return o}
+
+/* ---------- Lectura ---------- */
+function reading(d){
+ GL={};Object.entries(d.glosario||{}).forEach(([k,v])=>{const l=k.toLowerCase();GL[l]=v;GL[l.replace(/^(der|die|das)\s+/,'')]=v});
+ const b=document.createElement('section');
+ b.innerHTML=`<h2>1 · Lesen &amp; Hören</h2>
+ <div class="row"><button class="p" data-say="${esc((d.lectura||[]).join(' '))}">▶ Todo</button><button id="pz">⏸ Pausar</button><button id="st">⏹ Detener</button>
+ <label><input type="radio" name="spd" value="1" checked> Normal</label><label><input type="radio" name="spd" value="0.65"> Lenta</label>
+ <label><input type="checkbox" id="af"> Audio primero (ocultar texto)</label></div>
+ <div id="txt">${(d.lectura||[]).map(p=>`<p>${p.split(/(?<=[.!?])\s+/).map(s=>s.split(/\s+/).map(w=>`<span class="w">${esc(w)}</span>`).join(' ')+` <button class="sp" data-say="${esc(s)}">🔊</button>`).join(' ')} <button class="sp" data-say="${esc(p)}">🔊 Párrafo</button></p>`).join('')}</div>
+ <div class="tip" id="tip">Toca una palabra para ver su traducción.</div>
+ <div class="gl"><b>Glosario:</b> ${Object.entries(d.glosario||{}).map(([k,v])=>esc(k)+' ('+esc(v)+')').join(' · ')}</div>`;
+ $('app').appendChild(b);
+ $('af').onchange=e=>$('txt').classList.toggle('blur',e.target.checked);
+ $('pz').onclick=()=>{if(!('speechSynthesis' in window))return;if(speechSynthesis.paused){speechSynthesis.resume();$('pz').textContent='⏸ Pausar'}else{speechSynthesis.pause();$('pz').textContent='▶ Continuar'}};
+ $('st').onclick=()=>{if('speechSynthesis' in window)speechSynthesis.cancel();$('pz').textContent='⏸ Pausar'};
+}
+
+/* ---------- Construcción de la sesión ---------- */
+function render(d){
+ S=d;secs=[];sid=Date.now();if('speechSynthesis' in window)speechSynthesis.cancel();
+ $('app').innerHTML='';$('tema').textContent=d.tema||'Sesión cargada';
+ const er=Object.values(LS.get('de_err',{})).sort((a,b)=>b.n-a.n).slice(0,4);
+ if(er.length){const s=document.createElement('section');s.innerHTML='<h2>0 · Repaso de errores recurrentes</h2><p class="sub">Toca para ver la solución.</p>'+er.map(e=>`<details><summary>${esc(e.q)}</summary>${esc(e.sol)}${e.rule?' — '+esc(e.rule):''}</details>`).join('');$('app').appendChild(s)}
+ reading(d);
+ const L=(a,f)=>{if(a&&a.length)f(a)};
+
+ L(d.richtigFalsch,a=>section('2 · Richtig oder Falsch','',s=>a.forEach((it,i)=>{
+  const n='r'+(u++);
+  const o=s.add(`${i+1}. ${esc(it.frase)}<br><label><input type="radio" name="${n}" value="Richtig"> Richtig</label><label><input type="radio" name="${n}" value="Falsch"> Falsch</label>`,{q:it.frase,sol:it.respuesta?'Richtig':'Falsch',rule:it.regla,pista:it.pista});
+  o.get=()=>(o.el.querySelector('input:checked')||{}).value||'';o.ok=x=>x===o.sol})));
+
+ L(d.preguntas,a=>section('3 · Fragen zum Text','Responde con una frase completa en alemán.',s=>a.forEach((it,i)=>
+  tx(s,`${i+1}. ${esc(it.pregunta)}`,{...it,frase:it.pregunta,solucion:it.modelo,regla:it.regla||'Compara tu frase con el modelo.'},x=>(it.claves||[]).every(k=>norm(x).includes(norm(k)))))));
+
+ L(d.satzbau,a=>section('4 · Satzbau und Konnektoren','Tipos de oración, conectores coordinantes, subordinantes y adverbios conjuntivos.',s=>a.forEach((it,i)=>{
+  const n=`${i+1}. `;
+  if(it.tipo==='elegir'){
+   const opts='<option value=""></option>'+it.opciones.map(x=>`<option>${esc(x)}</option>`).join(''),f=esc(it.frase);
+   const o=s.add(n+(f.includes('___')?f.replace('___',`<select>${opts}</select>`):`${f} <select>${opts}</select>`),{q:it.frase,sol:it.solucion,rule:it.regla,pista:it.pista});
+   const sl=o.el.querySelector('select');o.get=()=>sl.value;o.ok=x=>norm(x)===norm(o.sol)}
+  else if(it.tipo==='clasificar'){
+   const o=s.add(`${n}<b>${esc(it.palabra)}</b> → <select><option value=""></option>${CATS.map((c,j)=>`<option value="${j}">${c}</option>`).join('')}</select>`,{q:'Clasificar: '+it.palabra,sol:CATS[it.categoria],rule:it.regla,pista:it.pista});
+   const sl=o.el.querySelector('select');o.get=()=>sl.value;o.ok=x=>+x===it.categoria}
+  else if(it.tipo==='unir')tx(s,n+esc(it.frases.join(' + ')),{...it,frase:it.frases.join(' + ')},eq(it),it.conector);
+  else tx(s,n+esc(it.frase),it,eq(it),'corregir')})));
+
+ L(d.ordenar,a=>section('5 · Sätze ordnen','Toca los bloques en orden; toca uno colocado para devolverlo.',s=>a.forEach((it,i)=>{
+  const o=s.add(`${i+1}.<div class="pool"></div><div class="ans"></div>`,{q:it.bloques.join(' | '),sol:it.solucion,rule:it.regla,pista:it.pista});
+  const P=o.el.querySelector('.pool'),N=o.el.querySelector('.ans');
+  sh(it.bloques).forEach(w=>{const b=document.createElement('button');b.textContent=w;b.onclick=()=>(b.parentNode===P?N:P).appendChild(b);P.appendChild(b)});
+  o.get=()=>[...N.children].map(b=>b.textContent).join(' ');o.ok=eq(it)})));
+
+ L(d.huecos,a=>section('6 · Lückentext','Casos y preposiciones: completa los huecos.',s=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it)))));
+
+ L(d.pasado,a=>section('7 · Vergangenheit','Pasa la frase al tiempo indicado.',s=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.tiempo))));
+
+ L(d.dictado,a=>section('8 · Diktat','Escucha y escribe lo que oyes (cuentan las mayúsculas).',s=>a.forEach((f,i)=>{
+  const o=tx(s,`${i+1}. <button class="sp" data-say="${esc(f)}">🔊</button> <button class="sp" data-say="${esc(f)}" data-r="0.6">🐢 Lento</button>`,{frase:f,solucion:f,regla:'Revisa ortografía y mayúsculas de los sustantivos.'},x=>strip(x)===strip(f));o.dict=1})));
+
+ L(d.vocabulario,a=>{const b=document.createElement('section');
+  b.innerHTML='<h2>9 · Vokabeln</h2><p class="sub">Toca la tarjeta para girarla.</p><div class="cards">'+a.map(v=>`<div class="card" onclick="this.classList.toggle('f')"><b>${esc(v.de)}</b> <button class="sp" data-say="${esc(v.de)}">🔊</button><div class="bk">${esc(v.es)}${v.plural?'<br><i>'+esc(v.plural)+'</i>':''}</div></div>`).join('')+'</div>';
+  $('app').appendChild(b)});
+
+ const f=document.createElement('section');
+ f.innerHTML='<h2>Resultado</h2><p class="sc2" id="score"></p><div class="row"><button class="p" id="ca">✔ Comprobar todo</button><button id="cp">📋 Copiar mis respuestas</button></div><p class="sub">Pega tus respuestas en el chat para recibir la corrección detallada.</p>';
+ $('app').appendChild(f);
+ $('ca').onclick=()=>{let n=0,t=0;secs.forEach(s=>{const r=check(s);n+=r.n;t+=r.t});
+  $('score').textContent=`Total: ${n}/${t} (${t?Math.round(100*n/t):0}%) · `+secs.map(s=>s.title.replace(/^\d+ · /,'')+' '+s.last.n+'/'+s.last.t).join(' · ');
+  const p=LS.get('de_prog',[]).filter(x=>x.id!==sid);p.push({id:sid,f:new Date().toLocaleDateString('es'),tema:S.tema||'',n,t});LS.set('de_prog',p)};
+ $('cp').onclick=()=>copy(`MIS RESPUESTAS – ${S.tema||''}\n`+secs.map(s=>'\n'+s.title+'\n'+s.items.map((o,i)=>`${i+1}. ${o.q} → ${o.get()||'(sin respuesta)'}`).join('\n')).join('\n'));
+}
+
+/* ---------- Subir JSON, progreso y errores ---------- */
+$('up').onclick=()=>$('file').click();
+$('file').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const r=new FileReader();
+ r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.lectura)throw 0;LS.set('de_last',d);render(d);window.scrollTo(0,0)}catch(x){alert('El archivo no es una sesión válida (JSON mal formado o falta "lectura").')}};
+ r.readAsText(fl);e.target.value=''};
+$('stats').onclick=()=>{const b=$('statbox');if(b.style.display==='block'){b.style.display='none';return}
+ const pr=LS.get('de_prog',[]),er=Object.values(LS.get('de_err',{})).sort((a,b)=>b.n-a.n);
+ b.innerHTML=`<b>Sesiones completadas: ${pr.length}</b><br>`+pr.slice(-5).reverse().map(p=>`${esc(p.f)} · ${esc(p.tema)} · ${p.n}/${p.t}`).join('<br>')+'<br><b>Errores recurrentes:</b><br>'+(er.slice(0,8).map(e=>`${e.n}× ${esc(e.q)} → ${esc(e.sol)}`).join('<br>')||'—')+'<div class="row"><button id="ce">Copiar resumen de errores</button><button id="cl">Borrar historial</button></div>';
+ b.style.display='block';
+ $('ce').onclick=()=>copy('RESUMEN DE ERRORES\n'+er.slice(0,15).map(e=>`- (${e.n}×) [${e.sec}] ${e.q} → correcto: ${e.sol}${e.rule?' ('+e.rule+')':''}`).join('\n'));
+ $('cl').onclick=function(){if(this.dataset.s){try{localStorage.removeItem('de_err');localStorage.removeItem('de_prog')}catch(e){}b.style.display='none'}else{this.dataset.s=1;this.textContent='Pulsa otra vez para confirmar'}}};
+const last=LS.get('de_last',null);if(last&&last.lectura)render(last);
+</script>
+</body>
+</html>
