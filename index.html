@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Deutsch Trainer</title>
+<meta name="claude:search" content="Entrenador de alemán modular. Carga un archivo JSON de sesión y la app construye los módulos de ejercicios que contenga: lectura con audio, verdadero o falso, huecos, ordenar frases, dictado, vocabulario. Guarda progreso y errores recurrentes. Parecido a una app de repaso tipo Duolingo."> 
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{color-scheme:light dark;--bg:#faf8f4;--card:#fff;--tx:#222;--mut:#666;--ac:#b8352b;--ok:#1f7a3d;--okb:#e3f4e8;--bad:#b3261e;--badb:#fbe6e4;--bd:#ddd6ca;--chip:#f0ebe1}
@@ -18,9 +19,9 @@ button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
 button.sp{padding:1px 8px;font-size:.85rem}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:.6em 0}
 label{cursor:pointer;margin-right:8px}
-#txt p{font-size:1.08rem;margin:.7em 0}
+.txt p{font-size:1.08rem;margin:.7em 0}
 .w{cursor:pointer;border-radius:3px}.w:hover{background:var(--chip)}
-#txt.blur .w{filter:blur(6px);user-select:none}
+.txt.blur .w{filter:blur(6px);user-select:none}
 .tip{background:var(--chip);border-left:4px solid var(--ac);padding:6px 10px;border-radius:6px;margin:8px 0;font-size:.95rem}
 .gl{font-size:.9rem;color:var(--mut);border-top:1px dashed var(--bd);padding-top:8px;margin-top:8px}
 .item{padding:10px 0;border-top:1px solid var(--bd)}.its .item:first-child{border-top:0}
@@ -48,8 +49,10 @@ textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;backgr
 <div class="row">
 <button class="p" id="up">📂 Subir sesión (JSON)</button>
 <input type="file" id="file" accept=".json,application/json" hidden>
+<button id="pg">📝 Pegar JSON</button>
 <button id="stats">📊 Progreso y errores</button>
 </div>
+<div class="tip" id="pbox" style="display:none"><textarea id="pt" placeholder="Pega aquí el JSON de la sesión…" spellcheck="false"></textarea><p class="sub" id="pe"></p><div class="row"><button class="p" id="pl">Cargar sesión</button><button id="pc">Cancelar</button></div></div>
 <div class="tip" id="statbox"></div>
 <div id="app"></div>
 <textarea id="ta" hidden readonly></textarea>
@@ -66,12 +69,11 @@ let S=null,secs=[],u=0,sid=0,GL={};
 
 /* ---------- Audio ---------- */
 function say(t,r){if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const x=new SpeechSynthesisUtterance(t);x.lang='de-DE';const v=speechSynthesis.getVoices().find(v=>v.lang&&v.lang.replace('_','-').startsWith('de'));if(v)x.voice=v;x.rate=r;speechSynthesis.speak(x)}
-const rate=()=>+(document.querySelector('input[name=spd]:checked')||{value:1}).value;
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-say]');
- if(b){say(b.dataset.say,b.dataset.r?+b.dataset.r:rate());return}
- const w=e.target.closest('.w');
- if(w&&!$('txt').classList.contains('blur')){const k=w.textContent.replace(/[.,!?;:"„“”]/g,'').toLowerCase();$('tip').textContent=w.textContent+' → '+(GL[k]||'(sin traducción en el glosario)')}
+ if(b){const rd=b.closest('.rd'),r=rd&&rd.querySelector('input[type=radio]:checked');say(b.dataset.say,b.dataset.r?+b.dataset.r:(r?+r.value:1));return}
+ const w=e.target.closest('.w'),rd=w&&w.closest('.rd');
+ if(rd&&!rd.querySelector('.txt').classList.contains('blur')){const k=w.textContent.replace(/[.,!?;:"„“”]/g,'').toLowerCase();rd.querySelector('.tip').textContent=w.textContent+' → '+(GL[k]||'(sin traducción en el glosario)')}
 });
 
 /* ---------- Utilidades ---------- */
@@ -86,11 +88,11 @@ function diag(a,o){const x=norm(a),y=norm(o.sol);
 function dif(a,sol){const A=strip(a).split(' '),B=strip(sol).split(' ');return 'Debería ser: '+B.map((w,i)=>A[i]===w?w:'['+w+']').join(' ')+' (entre [ ] lo que falló)'}
 function saveErr(errs){const E=LS.get('de_err',{});errs.forEach(e=>{const k=e.q+'|'+e.sol;const r=E[k]||(E[k]={...e,n:0,last:0});if(r.last!==sid){r.n++;r.last=sid}});LS.set('de_err',E)}
 
-/* ---------- Secciones con ejercicios ---------- */
+/* ---------- Motor de secciones con ejercicios ---------- */
 function section(title,sub,fn){
  const s={title,items:[]};secs.push(s);
  const box=document.createElement('section');
- box.innerHTML=`<h2>${title}</h2>${sub?`<p class="sub">${sub}</p>`:''}<div class="its"></div><div class="row"><button class="p b-c">Comprobar</button><button class="b-h">💡 Pista</button><button class="b-s">Ver solución</button><span class="sc"></span></div>`;
+ box.innerHTML=`<h2>${esc(title)}</h2>${sub?`<p class="sub">${esc(sub)}</p>`:''}<div class="its"></div><div class="row"><button class="p b-c">Comprobar</button><button class="b-h">💡 Pista</button><button class="b-s">Ver solución</button><span class="sc"></span></div>`;
  const its=box.querySelector('.its');
  s.add=(html,o)=>{const d=document.createElement('div');d.className='item';d.innerHTML=html+'<div class="hn"></div><div class="fb"></div>';its.appendChild(d);o.el=d;s.items.push(o);return o};
  s.sc=box.querySelector('.sc');
@@ -112,41 +114,34 @@ function tx(s,label,it,ok,tag){
  const o=s.add(`<div>${label}${tag?`<span class="tag">${esc(tag)}</span>`:''}</div><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false">`,{q:it.frase||label,sol:it.solucion,rule:it.regla,pista:it.pista,ok});
  const i=o.el.querySelector('input');o.get=()=>i.value.trim();return o}
 
-/* ---------- Lectura ---------- */
-function reading(d){
- GL={};Object.entries(d.glosario||{}).forEach(([k,v])=>{const l=k.toLowerCase();GL[l]=v;GL[l.replace(/^(der|die|das)\s+/,'')]=v});
- const b=document.createElement('section');
- b.innerHTML=`<h2>1 · Lesen &amp; Hören</h2>
- <div class="row"><button class="p" data-say="${esc((d.lectura||[]).join(' '))}">▶ Todo</button><button id="pz">⏸ Pausar</button><button id="st">⏹ Detener</button>
- <label><input type="radio" name="spd" value="1" checked> Normal</label><label><input type="radio" name="spd" value="0.65"> Lenta</label>
- <label><input type="checkbox" id="af"> Audio primero (ocultar texto)</label></div>
- <div id="txt">${(d.lectura||[]).map(p=>`<p>${p.split(/(?<=[.!?])\s+/).map(s=>s.split(/\s+/).map(w=>`<span class="w">${esc(w)}</span>`).join(' ')+` <button class="sp" data-say="${esc(s)}">🔊</button>`).join(' ')} <button class="sp" data-say="${esc(p)}">🔊 Párrafo</button></p>`).join('')}</div>
- <div class="tip" id="tip">Toca una palabra para ver su traducción.</div>
- <div class="gl"><b>Glosario:</b> ${Object.entries(d.glosario||{}).map(([k,v])=>esc(k)+' ('+esc(v)+')').join(' · ')}</div>`;
- $('app').appendChild(b);
- $('af').onchange=e=>$('txt').classList.toggle('blur',e.target.checked);
- $('pz').onclick=()=>{if(!('speechSynthesis' in window))return;if(speechSynthesis.paused){speechSynthesis.resume();$('pz').textContent='⏸ Pausar'}else{speechSynthesis.pause();$('pz').textContent='▶ Continuar'}};
- $('st').onclick=()=>{if('speechSynthesis' in window)speechSynthesis.cancel();$('pz').textContent='⏸ Pausar'};
-}
-
-/* ---------- Construcción de la sesión ---------- */
-function render(d){
- S=d;secs=[];sid=Date.now();if('speechSynthesis' in window)speechSynthesis.cancel();
- $('app').innerHTML='';$('tema').textContent=d.tema||'Sesión cargada';
- const er=Object.values(LS.get('de_err',{})).sort((a,b)=>b.n-a.n).slice(0,4);
- if(er.length){const s=document.createElement('section');s.innerHTML='<h2>0 · Repaso de errores recurrentes</h2><p class="sub">Toca para ver la solución.</p>'+er.map(e=>`<details><summary>${esc(e.q)}</summary>${esc(e.sol)}${e.rule?' — '+esc(e.rule):''}</details>`).join('');$('app').appendChild(s)}
- reading(d);
- const L=(a,f)=>{if(a&&a.length)f(a)};
-
- L(d.richtigFalsch,a=>section('2 · Richtig oder Falsch','',s=>a.forEach((it,i)=>{
+/* ---------- REGISTRO DE MÓDULOS ----------
+ Cada tipo: t = título por defecto, s = instrucción por defecto,
+ f(s,items) = ejercicio corregible, o p(m,title) = bloque libre (sin corrección).
+ Para añadir un tipo nuevo basta con añadir una entrada aquí. */
+let rid=0;
+const MOD={
+ lectura:{t:'Lesen & Hören',p:(m,title)=>{
+  const k=++rid,a=m.items||[],b=document.createElement('section');b.className='rd';
+  b.innerHTML=`<h2>${esc(title)}</h2>
+  <div class="row"><button class="p" data-say="${esc(a.join(' '))}">▶ Todo</button><button class="pz">⏸ Pausar</button><button class="st">⏹ Detener</button>
+  <label><input type="radio" name="spd${k}" value="1" checked> Normal</label><label><input type="radio" name="spd${k}" value="0.65"> Lenta</label>
+  <label><input type="checkbox" class="af"> Audio primero (ocultar texto)</label></div>
+  <div class="txt">${a.map(p=>`<p>${p.split(/(?<=[.!?])\s+/).map(s=>s.split(/\s+/).map(w=>`<span class="w">${esc(w)}</span>`).join(' ')+` <button class="sp" data-say="${esc(s)}">🔊</button>`).join(' ')} <button class="sp" data-say="${esc(p)}">🔊 Párrafo</button></p>`).join('')}</div>
+  <div class="tip">Toca una palabra para ver su traducción.</div>
+  <div class="gl"><b>Glosario:</b> ${Object.entries(S.glosario||{}).map(([k,v])=>esc(k)+' ('+esc(v)+')').join(' · ')}</div>`;
+  $('app').appendChild(b);
+  const pz=b.querySelector('.pz');
+  b.querySelector('.af').onchange=e=>b.querySelector('.txt').classList.toggle('blur',e.target.checked);
+  pz.onclick=()=>{if(!('speechSynthesis' in window))return;if(speechSynthesis.paused){speechSynthesis.resume();pz.textContent='⏸ Pausar'}else{speechSynthesis.pause();pz.textContent='▶ Continuar'}};
+  b.querySelector('.st').onclick=()=>{if('speechSynthesis' in window)speechSynthesis.cancel();pz.textContent='⏸ Pausar'};
+ }},
+ richtigFalsch:{t:'Richtig oder Falsch',s:'',f:(s,a)=>a.forEach((it,i)=>{
   const n='r'+(u++);
   const o=s.add(`${i+1}. ${esc(it.frase)}<br><label><input type="radio" name="${n}" value="Richtig"> Richtig</label><label><input type="radio" name="${n}" value="Falsch"> Falsch</label>`,{q:it.frase,sol:it.respuesta?'Richtig':'Falsch',rule:it.regla,pista:it.pista});
-  o.get=()=>(o.el.querySelector('input:checked')||{}).value||'';o.ok=x=>x===o.sol})));
-
- L(d.preguntas,a=>section('3 · Fragen zum Text','Responde con una frase completa en alemán.',s=>a.forEach((it,i)=>
-  tx(s,`${i+1}. ${esc(it.pregunta)}`,{...it,frase:it.pregunta,solucion:it.modelo,regla:it.regla||'Compara tu frase con el modelo.'},x=>(it.claves||[]).every(k=>norm(x).includes(norm(k)))))));
-
- L(d.satzbau,a=>section('4 · Satzbau und Konnektoren','Tipos de oración, conectores coordinantes, subordinantes y adverbios conjuntivos.',s=>a.forEach((it,i)=>{
+  o.get=()=>(o.el.querySelector('input:checked')||{}).value||'';o.ok=x=>x===o.sol})},
+ preguntas:{t:'Fragen zum Text',s:'Responde con una frase completa en alemán.',f:(s,a)=>a.forEach((it,i)=>
+  tx(s,`${i+1}. ${esc(it.pregunta)}`,{...it,frase:it.pregunta,solucion:it.modelo,regla:it.regla||'Compara tu frase con el modelo.'},x=>(it.claves||[]).every(k=>norm(x).includes(norm(k)))))},
+ satzbau:{t:'Satzbau und Konnektoren',s:'Tipos de oración, conectores y orden de palabras.',f:(s,a)=>a.forEach((it,i)=>{
   const n=`${i+1}. `;
   if(it.tipo==='elegir'){
    const opts='<option value=""></option>'+it.opciones.map(x=>`<option>${esc(x)}</option>`).join(''),f=esc(it.frase);
@@ -156,24 +151,40 @@ function render(d){
    const o=s.add(`${n}<b>${esc(it.palabra)}</b> → <select><option value=""></option>${CATS.map((c,j)=>`<option value="${j}">${c}</option>`).join('')}</select>`,{q:'Clasificar: '+it.palabra,sol:CATS[it.categoria],rule:it.regla,pista:it.pista});
    const sl=o.el.querySelector('select');o.get=()=>sl.value;o.ok=x=>+x===it.categoria}
   else if(it.tipo==='unir')tx(s,n+esc(it.frases.join(' + ')),{...it,frase:it.frases.join(' + ')},eq(it),it.conector);
-  else tx(s,n+esc(it.frase),it,eq(it),'corregir')})));
-
- L(d.ordenar,a=>section('5 · Sätze ordnen','Toca los bloques en orden; toca uno colocado para devolverlo.',s=>a.forEach((it,i)=>{
+  else tx(s,n+esc(it.frase),it,eq(it),'corregir')})},
+ ordenar:{t:'Sätze ordnen',s:'Toca los bloques en orden; toca uno colocado para devolverlo.',f:(s,a)=>a.forEach((it,i)=>{
   const o=s.add(`${i+1}.<div class="pool"></div><div class="ans"></div>`,{q:it.bloques.join(' | '),sol:it.solucion,rule:it.regla,pista:it.pista});
   const P=o.el.querySelector('.pool'),N=o.el.querySelector('.ans');
   sh(it.bloques).forEach(w=>{const b=document.createElement('button');b.textContent=w;b.onclick=()=>(b.parentNode===P?N:P).appendChild(b);P.appendChild(b)});
-  o.get=()=>[...N.children].map(b=>b.textContent).join(' ');o.ok=eq(it)})));
+  o.get=()=>[...N.children].map(b=>b.textContent).join(' ');o.ok=eq(it)})},
+ huecos:{t:'Lückentext',s:'Completa los huecos.',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it)))},
+ pasado:{t:'Vergangenheit',s:'Pasa la frase al tiempo indicado.',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.tiempo))},
+ traducir:{t:'Übersetzen',s:'Traduce al alemán.',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.etiqueta))},
+ dictado:{t:'Diktat',s:'Escucha y escribe lo que oyes (cuentan las mayúsculas).',f:(s,a)=>a.forEach((f,i)=>{
+  const o=tx(s,`${i+1}. <button class="sp" data-say="${esc(f)}">🔊</button> <button class="sp" data-say="${esc(f)}" data-r="0.6">🐢 Lento</button>`,{frase:f,solucion:f,regla:'Revisa ortografía y mayúsculas de los sustantivos.'},x=>strip(x)===strip(f));o.dict=1})},
+ vocabulario:{t:'Vokabeln',p:(m,title)=>{const b=document.createElement('section');
+  b.innerHTML=`<h2>${esc(title)}</h2><p class="sub">${esc(m.instruccion||'Toca la tarjeta para girarla.')}</p><div class="cards">`+(m.items||[]).map(v=>`<div class="card" onclick="this.classList.toggle('f')"><b>${esc(v.de)}</b> <button class="sp" data-say="${esc(v.de)}">🔊</button><div class="bk">${esc(v.es)}${v.plural?'<br><i>'+esc(v.plural)+'</i>':''}</div></div>`).join('')+'</div>';
+  $('app').appendChild(b)}}
+};
 
- L(d.huecos,a=>section('6 · Lückentext','Casos y preposiciones: completa los huecos.',s=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it)))));
+/* Formato antiguo (claves fijas) → lista de módulos, para que los JSON viejos sigan funcionando */
+const legacy=d=>['lectura','richtigFalsch','preguntas','satzbau','ordenar','huecos','pasado','dictado','vocabulario'].filter(k=>d[k]&&d[k].length).map(k=>({tipo:k,items:d[k]}));
 
- L(d.pasado,a=>section('7 · Vergangenheit','Pasa la frase al tiempo indicado.',s=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.tiempo))));
+/* ---------- Construcción de la sesión ---------- */
+function render(d){
+ S=d;secs=[];sid=Date.now();if('speechSynthesis' in window)speechSynthesis.cancel();
+ $('app').innerHTML='';$('tema').textContent=d.tema||'Sesión cargada';
+ GL={};Object.entries(d.glosario||{}).forEach(([k,v])=>{const l=k.toLowerCase();GL[l]=v;GL[l.replace(/^(der|die|das)\s+/,'')]=v});
+ const er=Object.values(LS.get('de_err',{})).sort((a,b)=>b.n-a.n).slice(0,4);
+ if(er.length){const s=document.createElement('section');s.innerHTML='<h2>0 · Repaso de errores recurrentes</h2><p class="sub">Toca para ver la solución.</p>'+er.map(e=>`<details><summary>${esc(e.q)}</summary>${esc(e.sol)}${e.rule?' — '+esc(e.rule):''}</details>`).join('');$('app').appendChild(s)}
 
- L(d.dictado,a=>section('8 · Diktat','Escucha y escribe lo que oyes (cuentan las mayúsculas).',s=>a.forEach((f,i)=>{
-  const o=tx(s,`${i+1}. <button class="sp" data-say="${esc(f)}">🔊</button> <button class="sp" data-say="${esc(f)}" data-r="0.6">🐢 Lento</button>`,{frase:f,solucion:f,regla:'Revisa ortografía y mayúsculas de los sustantivos.'},x=>strip(x)===strip(f));o.dict=1})));
-
- L(d.vocabulario,a=>{const b=document.createElement('section');
-  b.innerHTML='<h2>9 · Vokabeln</h2><p class="sub">Toca la tarjeta para girarla.</p><div class="cards">'+a.map(v=>`<div class="card" onclick="this.classList.toggle('f')"><b>${esc(v.de)}</b> <button class="sp" data-say="${esc(v.de)}">🔊</button><div class="bk">${esc(v.es)}${v.plural?'<br><i>'+esc(v.plural)+'</i>':''}</div></div>`).join('')+'</div>';
-  $('app').appendChild(b)});
+ (d.modulos||legacy(d)).forEach((m,i)=>{
+  const R=MOD[m.tipo];
+  if(!R){const s=document.createElement('section');s.innerHTML=`<p class="sub">Módulo desconocido: «${esc(m.tipo)}» (se omite).</p>`;$('app').appendChild(s);return}
+  if(!(m.items&&m.items.length))return;
+  const title=(i+1)+' · '+(m.titulo||R.t);
+  if(R.p)R.p(m,title);else section(title,m.instruccion??R.s,s=>R.f(s,m.items));
+ });
 
  const f=document.createElement('section');
  f.innerHTML='<h2>Resultado</h2><p class="sc2" id="score"></p><div class="row"><button class="p" id="ca">✔ Comprobar todo</button><button id="cp">📋 Copiar mis respuestas</button></div><p class="sub">Pega tus respuestas en el chat para recibir la corrección detallada.</p>';
@@ -186,16 +197,18 @@ function render(d){
 
 /* ---------- Subir JSON, progreso y errores ---------- */
 $('up').onclick=()=>$('file').click();
-$('file').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const r=new FileReader();
- r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.lectura)throw 0;LS.set('de_last',d);render(d);window.scrollTo(0,0)}catch(x){alert('El archivo no es una sesión válida (JSON mal formado o falta "lectura").')}};
- r.readAsText(fl);e.target.value=''};
+function load(t){try{t=t.trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');const d=JSON.parse(t);if(!Array.isArray(d.modulos)&&!d.lectura)throw 0;LS.set('de_last',d);$('pe').textContent='';render(d);window.scrollTo(0,0);return true}catch(x){const m='⚠ No es una sesión válida (JSON mal formado, o falta "modulos").';$('tema').textContent=m;$('pe').textContent=m;return false}}
+$('file').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const r=new FileReader();r.onload=()=>load(r.result);r.readAsText(fl);e.target.value=''};
+$('pg').onclick=()=>{const b=$('pbox'),o=b.style.display==='block';b.style.display=o?'none':'block';if(!o)$('pt').focus()};
+$('pc').onclick=()=>{$('pbox').style.display='none'};
+$('pl').onclick=()=>{if(load($('pt').value)){$('pt').value='';$('pbox').style.display='none'}};
 $('stats').onclick=()=>{const b=$('statbox');if(b.style.display==='block'){b.style.display='none';return}
  const pr=LS.get('de_prog',[]),er=Object.values(LS.get('de_err',{})).sort((a,b)=>b.n-a.n);
  b.innerHTML=`<b>Sesiones completadas: ${pr.length}</b><br>`+pr.slice(-5).reverse().map(p=>`${esc(p.f)} · ${esc(p.tema)} · ${p.n}/${p.t}`).join('<br>')+'<br><b>Errores recurrentes:</b><br>'+(er.slice(0,8).map(e=>`${e.n}× ${esc(e.q)} → ${esc(e.sol)}`).join('<br>')||'—')+'<div class="row"><button id="ce">Copiar resumen de errores</button><button id="cl">Borrar historial</button></div>';
  b.style.display='block';
  $('ce').onclick=()=>copy('RESUMEN DE ERRORES\n'+er.slice(0,15).map(e=>`- (${e.n}×) [${e.sec}] ${e.q} → correcto: ${e.sol}${e.rule?' ('+e.rule+')':''}`).join('\n'));
  $('cl').onclick=function(){if(this.dataset.s){try{localStorage.removeItem('de_err');localStorage.removeItem('de_prog')}catch(e){}b.style.display='none'}else{this.dataset.s=1;this.textContent='Pulsa otra vez para confirmar'}}};
-const last=LS.get('de_last',null);if(last&&last.lectura)render(last);
+const last=LS.get('de_last',null);if(last&&(last.modulos||last.lectura))render(last);
 </script>
 </body>
 </html>
