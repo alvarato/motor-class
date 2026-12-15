@@ -2,8 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Deutsch Trainer</title>
-<meta name="claude:search" content="Entrenador de alemán modular. Carga un archivo JSON de sesión y la app construye los módulos de ejercicios que contenga: lectura con audio, verdadero o falso, huecos, ordenar frases, dictado, vocabulario. Guarda progreso y errores recurrentes. Parecido a una app de repaso tipo Duolingo."> 
+<title>Language Trainer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{color-scheme:light dark;--bg:#faf8f4;--card:#fff;--tx:#222;--mut:#666;--ac:#b8352b;--ok:#1f7a3d;--okb:#e3f4e8;--bad:#b3261e;--badb:#fbe6e4;--bd:#ddd6ca;--chip:#f0ebe1}
@@ -23,6 +22,8 @@ label{cursor:pointer;margin-right:8px}
 .w{cursor:pointer;border-radius:3px}.w:hover{background:var(--chip)}
 .txt.blur .w{filter:blur(6px);user-select:none}
 .tip{background:var(--chip);border-left:4px solid var(--ac);padding:6px 10px;border-radius:6px;margin:8px 0;font-size:.95rem}
+.tip.bad{border-left-color:var(--bad);background:var(--badb);color:var(--bad)}
+.tip ul{margin:.3em 0;padding-left:1.2em}
 .gl{font-size:.9rem;color:var(--mut);border-top:1px dashed var(--bd);padding-top:8px;margin-top:8px}
 .item{padding:10px 0;border-top:1px solid var(--bd)}.its .item:first-child{border-top:0}
 input[type=text]{width:100%;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);margin-top:6px}
@@ -38,177 +39,341 @@ select{font:inherit;padding:4px;border-radius:6px;background:var(--bg);color:var
 .card{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--chip);cursor:pointer}
 .bk{display:none;margin-top:6px;color:var(--ac)}.card.f .bk{display:block}
 details{margin:6px 0}summary{cursor:pointer}
-#statbox{display:none;margin-top:8px;font-size:.92rem}
+#statbox,#msg{display:none;margin-top:8px;font-size:.92rem}
 textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px}
 </style>
 </head>
 <body>
 <main>
-<h1>Deutsch Trainer</h1>
-<p class="sub" id="tema">Sube un archivo de sesión (.json) para empezar.</p>
+<h1 data-i="app"></h1>
+<p class="sub" id="tema" data-i="intro"></p>
 <div class="row">
-<button class="p" id="up">📂 Subir sesión (JSON)</button>
+<button class="p" id="up" data-i="up"></button>
 <input type="file" id="file" accept=".json,application/json" hidden>
-<button id="pg">📝 Pegar JSON</button>
-<button id="stats">📊 Progreso y errores</button>
+<button id="pg" data-i="paste"></button>
+<button id="stats" data-i="stats"></button>
+<button id="pr" data-i="pr"></button>
 </div>
-<div class="tip" id="pbox" style="display:none"><textarea id="pt" placeholder="Pega aquí el JSON de la sesión…" spellcheck="false"></textarea><p class="sub" id="pe"></p><div class="row"><button class="p" id="pl">Cargar sesión</button><button id="pc">Cancelar</button></div></div>
+<div class="tip" id="pbox" style="display:none"><textarea id="pt" data-ph="ph" spellcheck="false"></textarea><div class="row"><button class="p" id="pl" data-i="load"></button><button id="pc" data-i="cancel"></button></div></div>
+<div class="tip" id="prbox" style="display:none">
+<div class="row"><label><span data-i="pr_lang"></span> <select id="pr-l"></select></label></div>
+<input type="text" id="pr-t" data-ph="pr_tema"><input type="text" id="pr-f" data-ph="pr_foco">
+<textarea id="pr-p" data-ph="pr_perfil" spellcheck="false"></textarea>
+<div class="row"><button class="p" id="pr-c" data-i="pr_copy"></button><button id="pr-x" data-i="cancel"></button><span class="sc" id="pr-ok"></span></div>
+</div>
+<div class="tip" id="msg"></div>
 <div class="tip" id="statbox"></div>
 <div id="app"></div>
 <textarea id="ta" hidden readonly></textarea>
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const norm=s=>(s||'').toLowerCase().replace(/[.,!?¿¡;:"„“”]/g,'').replace(/\s+/g,' ').trim();
-const strip=s=>(s||'').replace(/[.,!?¿¡;:"„“”]/g,'').replace(/\s+/g,' ').trim();
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const LS={get:(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-const sh=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
-const CATS=['Posición 0 (no cambia el orden)','Inversión (verbo en 2.ª posición)','Verbo al final'];
-let S=null,secs=[],u=0,sid=0,GL={};
+const VERSION=1;
 
-/* ---------- Audio ---------- */
-function say(t,r){if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const x=new SpeechSynthesisUtterance(t);x.lang='de-DE';const v=speechSynthesis.getVoices().find(v=>v.lang&&v.lang.replace('_','-').startsWith('de'));if(v)x.voice=v;x.rate=r;speechSynthesis.speak(x)}
+/* ================= 1. IDIOMAS (configuración declarativa) =================
+ Para añadir un idioma: una entrada nueva aquí. La sesión lo elige con "idioma":"xx". */
+const LANGS={
+ de:{name:'Deutsch',voice:'de-DE',art:['der','die','das'],tf:['Richtig','Falsch'],sol:'Lösung',caseDict:true,
+  cats:['Posición 0 (no cambia el orden)','Inversión (verbo en 2.ª posición)','Verbo al final'],
+  titles:{lectura:'Lesen & Hören',richtigFalsch:'Richtig oder Falsch',preguntas:'Fragen zum Text',satzbau:'Satzbau und Konnektoren',ordenar:'Sätze ordnen',huecos:'Lückentext',pasado:'Vergangenheit',traducir:'Übersetzen',dictado:'Diktat',vocabulario:'Vokabeln'},
+  dictRule:'Revisa ortografía y mayúsculas de los sustantivos.',
+  rules:[(x,y)=>/\bzu\b/.test(y)&&!/\bzu\b/.test(x)&&'Falta zu.',
+   (x,y)=>((/\b(hat|haben|habe|hatten)\b/.test(y)&&/\b(ist|sind|bin|war)\b/.test(x))||(/\b(ist|sind|bin)\b/.test(y)&&/\b(hat|haben|habe)\b/.test(x)))&&'Revisa el auxiliar (haben/sein).']},
+ en:{name:'English',voice:'en-GB',art:['a','an','the'],tf:['True','False'],sol:'Solution',caseDict:false,
+  cats:['Statement (subject + verb)','Question (auxiliary first)','Subordinate clause'],
+  titles:{lectura:'Reading & Listening',richtigFalsch:'True or False',preguntas:'Questions',satzbau:'Sentence structure',ordenar:'Order the sentences',huecos:'Gap fill',pasado:'Past tenses',traducir:'Translate',dictado:'Dictation',vocabulario:'Vocabulary'},
+  dictRule:'Revisa la ortografía.',
+  rules:[(x,y)=>/\bto\b/.test(y)&&!/\bto\b/.test(x)&&'Falta «to».',
+   (x,y)=>/\bdid\b/.test(y)&&!/\bdid\b/.test(x)&&'Falta el auxiliar did.',
+   (x,y)=>((/\b(has|have|had)\b/.test(y)&&/\b(is|are|am|was|were)\b/.test(x))||(/\b(is|are|am)\b/.test(y)&&/\b(has|have)\b/.test(x)))&&'Revisa el auxiliar (have/be).']}
+};
+
+/* ================= 2. TEXTOS DE LA INTERFAZ (diccionario) =================
+ Para traducir la interfaz: añadir UI.en={...}, UI.fr={...} y cambiar UIL. */
+const UI={es:{
+ app:'Language Trainer',intro:'Sube un archivo de sesión (.json) para empezar.',up:'📂 Subir sesión (JSON)',paste:'📝 Pegar JSON',stats:'📊 Progreso y errores',
+ ph:'Pega aquí el JSON de la sesión…',load:'Cargar sesión',cancel:'Cancelar',check:'Comprobar',hint:'💡 Pista',showsol:'Ver solución',
+ hintdef:'Repasa la regla de este ejercicio.',ok:'✓ ¡Correcto!',rule:'Regla',wrong:'No es correcto.',nomatch:'No coincide con la solución.',
+ order:'Las palabras están bien, pero el orden no.',miss:'Falta {0}.',should:'Debería ser: {0} (entre [ ] lo que falló)',
+ errs0:'0 · Repaso de errores recurrentes',tap:'Toca para ver la solución.',wordtip:'Toca una palabra para ver su traducción.',notrans:'(sin traducción en el glosario)',
+ glos:'Glosario:',playall:'▶ Todo',pause:'⏸ Pausar',resume:'▶ Continuar',stop:'⏹ Detener',normal:'Normal',slow:'Lenta',audiofirst:'Audio primero (ocultar texto)',para:'🔊 Párrafo',slowbtn:'🐢 Lento',
+ flip:'Toca la tarjeta para girarla.',answerfull:'Responde con una frase completa.',
+ i_sat:'Tipos de oración, conectores y orden de palabras.',i_ord:'Toca los bloques en orden; toca uno colocado para devolverlo.',i_hue:'Completa los huecos.',i_pas:'Pasa la frase al tiempo indicado.',i_tra:'Traduce a la lengua de estudio.',i_dic:'Escucha y escribe lo que oyes.',i_dicc:'Escucha y escribe lo que oyes (cuentan las mayúsculas).',
+ classify:'Clasificar:',result:'Resultado',checkall:'✔ Comprobar todo',copyans:'📋 Copiar mis respuestas',pasteback:'Pega tus respuestas en el chat para recibir la corrección detallada.',
+ myans:'MIS RESPUESTAS',noans:'(sin respuesta)',total:'Total',unk:'Módulo desconocido: «{0}» (se omite).',
+ sessions:'Sesiones completadas: {0}',recurring:'Errores recurrentes:',copyerr:'Copiar resumen de errores',clear:'Borrar historial',confirm:'Pulsa otra vez para confirmar',nodata:'Aún no hay progreso guardado.',errsum:'RESUMEN DE ERRORES',
+ loaded:'Sesión cargada',invalid:'La sesión no es válida:',warnings:'Avisos:',more:'…y {0} más',badjson:'JSON mal formado',
+ v_obj:'El archivo debe ser un objeto JSON.',v_ver:'La versión {0} es más nueva que la que soporta este motor ({1}).',v_lang:'Idioma «{0}» no soportado (disponibles: {1}).',
+ v_mods:'Falta la lista "modulos".',v_tipo:'el módulo no tiene "tipo".',v_unk:'tipo desconocido «{0}» (se omite).',v_items:'"items" vacío o ausente.',
+ v_str:'debe ser un texto.',v_miss:'falta «{0}».',v_arr:'«{0}» debe ser una lista.',v_sat:'tipo de ítem desconocido «{0}».',v_obj2:'debe ser un objeto.',
+ pr:'📋 Copiar prompt',pr_lang:'Idioma de estudio:',pr_tema:'Tema central (ej. restaurante y números)',pr_foco:'Foco de Satzbau (ej. weil-dass-wenn, o «mixto»)',
+ pr_perfil:'Tu perfil: nivel, verbos y vocabulario que ya conoces, temas a combinar… (se guarda en este dispositivo)',pr_copy:'Copiar prompt',pr_ok:'✓ Copiado: pégalo en tu IA',
+ pr_none:'ninguno',pr_nodata:'sin datos',pr_notema:'(elige tú uno adecuado a mi nivel)',pr_noperfil:'(sin perfil indicado: asume nivel intermedio)',
+ novoice:'Tu dispositivo no tiene voz instalada para {0}; el audio puede sonar con otro acento o no funcionar.'}};
+let UIL='es';
+const t=(k,...a)=>{let s=(UI[UIL]&&UI[UIL][k])??UI.es[k]??k;a.forEach((v,i)=>s=s.split('{'+i+'}').join(v));return s};
+function applyUI(){document.querySelectorAll('[data-i]').forEach(e=>e.textContent=t(e.dataset.i));document.querySelectorAll('[data-ph]').forEach(e=>e.placeholder=t(e.dataset.ph));document.documentElement.lang=UIL}
+
+/* ================= 3. CORE (lógica pura: sin DOM ni almacenamiento) ================= */
+const Core=(()=>{
+ const P=/[.,!?¿¡;:"„“”]/g;
+ const norm=s=>(s||'').toLowerCase().replace(P,'').replace(/\s+/g,' ').trim();
+ const strip=s=>(s||'').replace(P,'').replace(/\s+/g,' ').trim();
+ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+ const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+ const eq=(it,a)=>[it.solucion,...(it.aceptadas||[])].some(z=>norm(z)===norm(a));
+ const term=v=>v.termino||v.de;
+ function diag(a,sol,L){const x=norm(a),y=norm(sol);
+  if(x.split(' ').length<2)return t('wrong');
+  if(x.split(' ').sort().join(' ')===y.split(' ').sort().join(' '))return t('order');
+  for(const r of L.rules){const m=r(x,y);if(m)return m}
+  return t('nomatch')}
+ function diff(a,sol){const A=strip(a).split(' '),B=strip(sol).split(' ');return t('should',B.map((w,i)=>A[i]===w?w:'['+w+']').join(' '))}
+ function addErrors(E,errs,sid){errs.forEach(e=>{const k=e.q+'|'+e.sol;const r=E[k]||(E[k]={...e,n:0,last:0});if(r.last!==sid){r.n++;r.last=sid}});return E}
+ const top=(E,n)=>Object.values(E).sort((a,b)=>b.n-a.n).slice(0,n);
+ function glossary(gl,L){const G={},re=L.art.length?new RegExp('^('+L.art.join('|')+')\\s+'):null;
+  Object.entries(gl||{}).forEach(([k,v])=>{const l=k.toLowerCase();G[l]=v;if(re)G[l.replace(re,'')]=v});return G}
+ const TIPOS=['lectura','richtigFalsch','preguntas','satzbau','ordenar','huecos','pasado','traducir','dictado','vocabulario'];
+ const legacy=d=>TIPOS.filter(k=>d[k]&&d[k].length).map(k=>({tipo:k,items:d[k]}));
+ /* Formatos antiguos → formato actual (version 1, idioma por defecto "de") */
+ function migrate(d){if(!d||typeof d!=='object'||Array.isArray(d))return d;
+  const o={...d};if(!Array.isArray(o.modulos)&&legacy(o).length)o.modulos=legacy(o);
+  if(o.version==null)o.version=1;if(!o.idioma)o.idioma='de';return o}
+ const REQ={richtigFalsch:['frase','respuesta'],preguntas:['pregunta','modelo'],huecos:['frase','solucion'],pasado:['frase','solucion'],traducir:['frase','solucion'],ordenar:['bloques','solucion']};
+ const SAT={elegir:['frase','opciones','solucion'],clasificar:['palabra','categoria'],unir:['frases','solucion'],corregir:['frase','solucion']};
+ const ARR=['bloques','opciones','frases'];
+ function validate(d){const E=[],W=[];
+  if(!d||typeof d!=='object'||Array.isArray(d))return{E:[t('v_obj')],W};
+  if(d.version>VERSION)E.push(t('v_ver',d.version,VERSION));
+  if(d.idioma&&!LANGS[d.idioma])E.push(t('v_lang',d.idioma,Object.keys(LANGS).join(', ')));
+  if(!Array.isArray(d.modulos)){E.push(t('v_mods'));return{E,W}}
+  d.modulos.forEach((m,i)=>{const p='modulos['+(i+1)+']';
+   if(!m||typeof m.tipo!=='string'){E.push(p+': '+t('v_tipo'));return}
+   if(!TIPOS.includes(m.tipo)){W.push(p+': '+t('v_unk',m.tipo));return}
+   if(!Array.isArray(m.items)||!m.items.length){E.push(p+' ('+m.tipo+'): '+t('v_items'));return}
+   m.items.forEach((it,j)=>{const q=p+' ('+m.tipo+') #'+(j+1)+': ';
+    if(m.tipo==='lectura'||m.tipo==='dictado'){if(typeof it!=='string')E.push(q+t('v_str'));return}
+    if(!it||typeof it!=='object'){E.push(q+t('v_obj2'));return}
+    let need=REQ[m.tipo];
+    if(m.tipo==='vocabulario'){if(!term(it))E.push(q+t('v_miss','termino'));if(!it.es)E.push(q+t('v_miss','es'));return}
+    if(m.tipo==='satzbau'){need=SAT[it.tipo||'corregir'];if(!need){E.push(q+t('v_sat',it.tipo));return}}
+    need.forEach(k=>{if(it[k]==null)E.push(q+t('v_miss',k));else if(ARR.includes(k)&&!Array.isArray(it[k]))E.push(q+t('v_arr',k))})});
+  });
+  return{E,W}}
+ /* Genera el prompt de sesión a partir de los datos de hoy, el perfil, los errores y el resultado de ayer */
+ function buildPrompt(o){const l=LANGS[o.code],N=l.name;
+  const er=o.errs.length?'\n'+o.errs.map(e=>'  - ('+e.n+'×) ['+e.sec+'] '+e.q+' → correcto: '+e.sol+(e.rule?' ('+e.rule+')':'')).join('\n'):t('pr_none');
+  return `Actúa como mi profesor particular de ${N}. Genera mi sesión diaria de ~30 minutos como un archivo .json descargable (nómbralo sesion-${o.fecha}.json) que cargaré en mi motor. Si no puedes crear el archivo, entrégalo en un único bloque de código JSON válido, sin texto antes ni después dentro del bloque.
+
+DATOS DE HOY
+- Idioma de estudio: ${N} (código "${o.code}")
+- Tema central: ${o.tema||t('pr_notema')}
+- Foco de Satzbau: ${o.foco||'mixto'}
+- Mis errores recientes: ${er}
+- Resultado de ayer: ${o.ayer||t('pr_nodata')}
+
+MI PERFIL
+${o.perfil||t('pr_noperfil')}
+Respóndeme en español; todo el contenido de los ejercicios va en ${N}.
+
+VOCABULARIO
+- Usa los verbos y el vocabulario de mi perfil. Puedes introducir como máximo 3 a 5 verbos nuevos.
+- Todo sustantivo poco común debe estar en "glosario"${l.art.length?' con su artículo':''} y su traducción al español.
+
+ESTRUCTURA MODULAR
+Devuelve un único objeto: {"version":1,"idioma":"${o.code}","tema","glosario":{"palabra":"traducción"},"modulos":[...]}.
+Cada módulo es {"tipo":"...","titulo":"opcional","instruccion":"opcional","items":[...]}.
+Elige tú entre 5 y 8 módulos, en el orden pedagógico que mejor encaje con el tema y mis errores (la lectura puede ir primero o no). Puedes repetir tipos. Tiempo total ≈ 30 min. Cantidad orientativa por módulo: 3 a 8 ítems.
+Tipos y formato de "items":
+- lectura: ["párrafo", ...]  (2-3 párrafos o mini-diálogo)
+- richtigFalsch: [{"frase","respuesta":true,"regla"}]
+- preguntas: [{"pregunta","modelo","claves":[...],"regla"}]
+- satzbau: mezcla de {"tipo":"elegir|unir|clasificar|corregir", ...}
+    · elegir: {"tipo":"elegir","frase":"... ___ ...","opciones":[...],"solucion","regla"}
+    · unir: {"tipo":"unir","frases":["a","b"],"conector":"...","solucion","aceptadas":[],"regla"}
+    · clasificar: {"tipo":"clasificar","palabra","categoria":0|1|2,"regla"} con categorías: ${l.cats.map((c,i)=>i+' = '+c).join('; ')}
+    · corregir: {"tipo":"corregir","frase","solucion","aceptadas":[],"regla"}
+- ordenar: [{"bloques":[...],"solucion","aceptadas":[],"regla"}]
+- huecos: [{"frase":"... ___ ... (pista gramatical)","solucion","aceptadas":[],"regla"}]
+- pasado: [{"tiempo","frase","solucion","aceptadas":[],"regla"}]
+- traducir: [{"frase":"(en español)","solucion":"(en ${N})","aceptadas":[],"regla"}]
+- dictado: ["frase", ...]
+- vocabulario: [{"termino","es","plural"}]
+Incluye al menos 2 ejercicios que reutilicen mis errores recientes. Las "regla" y "pista" van en español.`}
+ return{norm,strip,esc,shuffle,eq,term,diag,diff,addErrors,top,glossary,migrate,validate,buildPrompt,TIPOS}
+})();
+const {norm,strip,esc,shuffle:sh,eq:eqI,term}=Core;
+
+/* ================= 4. ALMACENAMIENTO (interfaz única: get/set/del) =================
+ Hoy localStorage; para otra plataforma solo hay que reimplementar este objeto. */
+const Store={
+ get(k,d){try{const v=JSON.parse(localStorage.getItem('lt_'+k)??localStorage.getItem(k));return v==null?d:v}catch(e){return d}},
+ set(k,v){try{localStorage.setItem('lt_'+k,JSON.stringify(v))}catch(e){}},
+ del(k){try{localStorage.removeItem('lt_'+k);localStorage.removeItem(k)}catch(e){}}
+};
+/* Progreso y errores separados por idioma: de_err, en_prog, … */
+
+/* ================= 5. INTERFAZ (DOM) ================= */
+let S=null,CODE='de',L=LANGS.de,secs=[],u=0,sid=0,GL={},rid=0;
+
+function msg(list,bad){const b=$('msg');if(!list.length){b.style.display='none';return}
+ b.className='tip'+(bad?' bad':'');
+ b.innerHTML='<b>'+(bad?'⚠ '+t('invalid'):'ℹ '+t('warnings'))+'</b><ul>'+list.slice(0,8).map(x=>'<li>'+esc(x)+'</li>').join('')+(list.length>8?'<li>'+t('more',list.length-8)+'</li>':'')+'</ul>';b.style.display='block'}
+
+function say(txt,r){if(!('speechSynthesis' in window))return;speechSynthesis.cancel();
+ const x=new SpeechSynthesisUtterance(txt);x.lang=L.voice;const vs=speechSynthesis.getVoices(),p=L.voice.slice(0,2);
+ const v=vs.find(v=>v.lang&&v.lang.replace('_','-').startsWith(L.voice))||vs.find(v=>v.lang&&v.lang.replace('_','-').startsWith(p));
+ if(v)x.voice=v;else if(vs.length&&!say.w){say.w=1;msg([t('novoice',L.voice)],0)}
+ x.rate=r;speechSynthesis.speak(x)}
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-say]');
  if(b){const rd=b.closest('.rd'),r=rd&&rd.querySelector('input[type=radio]:checked');say(b.dataset.say,b.dataset.r?+b.dataset.r:(r?+r.value:1));return}
  const w=e.target.closest('.w'),rd=w&&w.closest('.rd');
- if(rd&&!rd.querySelector('.txt').classList.contains('blur')){const k=w.textContent.replace(/[.,!?;:"„“”]/g,'').toLowerCase();rd.querySelector('.tip').textContent=w.textContent+' → '+(GL[k]||'(sin traducción en el glosario)')}
+ if(rd&&!rd.querySelector('.txt').classList.contains('blur'))rd.querySelector('.tip').textContent=w.textContent+' → '+(GL[norm(w.textContent)]||t('notrans'))
 });
 
-/* ---------- Utilidades ---------- */
-function copy(t){const ta=$('ta');ta.hidden=false;ta.value=t;ta.select();try{navigator.clipboard.writeText(t).catch(()=>document.execCommand('copy'))}catch(e){try{document.execCommand('copy')}catch(_){}}}
+function copy(txt){const ta=$('ta');ta.hidden=false;ta.value=txt;ta.select();try{navigator.clipboard.writeText(txt).catch(()=>document.execCommand('copy'))}catch(e){try{document.execCommand('copy')}catch(_){}}}
 function fb(o,c,m){const f=o.el.querySelector('.fb');f.className='fb '+c;f.textContent=m}
-function diag(a,o){const x=norm(a),y=norm(o.sol);
- if(x.split(' ').length<2)return 'No es correcto.';
- if(x.split(' ').sort().join(' ')===y.split(' ').sort().join(' '))return 'Las palabras están bien, pero el orden no (revisa la posición del verbo).';
- if(/\bzu\b/.test(y)&&!/\bzu\b/.test(x))return 'Falta zu.';
- if((/\b(hat|haben|habe|hatten)\b/.test(y)&&/\b(ist|sind|bin|war)\b/.test(x))||(/\b(ist|sind|bin)\b/.test(y)&&/\b(hat|haben|habe)\b/.test(x)))return 'Revisa el auxiliar (haben/sein).';
- return 'No coincide con la solución.'}
-function dif(a,sol){const A=strip(a).split(' '),B=strip(sol).split(' ');return 'Debería ser: '+B.map((w,i)=>A[i]===w?w:'['+w+']').join(' ')+' (entre [ ] lo que falló)'}
-function saveErr(errs){const E=LS.get('de_err',{});errs.forEach(e=>{const k=e.q+'|'+e.sol;const r=E[k]||(E[k]={...e,n:0,last:0});if(r.last!==sid){r.n++;r.last=sid}});LS.set('de_err',E)}
+function saveErr(errs){Store.set(CODE+'_err',Core.addErrors(Store.get(CODE+'_err',{}),errs,sid))}
 
-/* ---------- Motor de secciones con ejercicios ---------- */
+/* --- Motor de secciones con ejercicios --- */
 function section(title,sub,fn){
  const s={title,items:[]};secs.push(s);
  const box=document.createElement('section');
- box.innerHTML=`<h2>${esc(title)}</h2>${sub?`<p class="sub">${esc(sub)}</p>`:''}<div class="its"></div><div class="row"><button class="p b-c">Comprobar</button><button class="b-h">💡 Pista</button><button class="b-s">Ver solución</button><span class="sc"></span></div>`;
+ box.innerHTML=`<h2>${esc(title)}</h2>${sub?`<p class="sub">${esc(sub)}</p>`:''}<div class="its"></div><div class="row"><button class="p b-c">${t('check')}</button><button class="b-h">${t('hint')}</button><button class="b-s">${t('showsol')}</button><span class="sc"></span></div>`;
  const its=box.querySelector('.its');
  s.add=(html,o)=>{const d=document.createElement('div');d.className='item';d.innerHTML=html+'<div class="hn"></div><div class="fb"></div>';its.appendChild(d);o.el=d;s.items.push(o);return o};
  s.sc=box.querySelector('.sc');
  fn(s);
  box.querySelector('.b-c').onclick=()=>check(s);
- box.querySelector('.b-h').onclick=()=>s.items.forEach(o=>{const h=o.el.querySelector('.hn');h.textContent=h.textContent?'':'💡 '+(o.pista||'Repasa la regla de este ejercicio.')});
- box.querySelector('.b-s').onclick=()=>s.items.forEach(o=>fb(o,'sol','Lösung: '+o.sol+(o.rule?' — '+o.rule:'')));
+ box.querySelector('.b-h').onclick=()=>s.items.forEach(o=>{const h=o.el.querySelector('.hn');h.textContent=h.textContent?'':'💡 '+(o.pista||t('hintdef'))});
+ box.querySelector('.b-s').onclick=()=>s.items.forEach(o=>fb(o,'sol',L.sol+': '+o.sol+(o.rule?' — '+o.rule:'')));
  $('app').appendChild(box);
 }
 function check(s){
  let n=0;const errs=[];
  s.items.forEach(o=>{const a=o.get(),f=o.el.querySelector('.fb');
   if(!a){f.className='fb';f.textContent='';return}
-  if(o.ok(a)){n++;fb(o,'ok','✓ ¡Richtig!')}
-  else{fb(o,'no','✗ '+(o.dict?dif(a,o.sol):diag(a,o))+(o.rule?' Regla: '+o.rule:''));errs.push({q:o.q||'',sol:o.sol,rule:o.rule||'',sec:s.title})}});
+  if(o.ok(a)){n++;fb(o,'ok',t('ok'))}
+  else{fb(o,'no','✗ '+(o.dict?Core.diff(a,o.sol):Core.diag(a,o.sol,L))+(o.rule?' '+t('rule')+': '+o.rule:''));errs.push({q:o.q||'',sol:o.sol,rule:o.rule||'',sec:s.title})}});
  saveErr(errs);s.sc.textContent=n+'/'+s.items.length;s.last={n,t:s.items.length};return s.last}
-const eq=it=>a=>[it.solucion,...(it.aceptadas||[])].some(z=>norm(z)===norm(a));
+const eq=it=>a=>eqI(it,a);
 function tx(s,label,it,ok,tag){
  const o=s.add(`<div>${label}${tag?`<span class="tag">${esc(tag)}</span>`:''}</div><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false">`,{q:it.frase||label,sol:it.solucion,rule:it.regla,pista:it.pista,ok});
  const i=o.el.querySelector('input');o.get=()=>i.value.trim();return o}
 
-/* ---------- REGISTRO DE MÓDULOS ----------
- Cada tipo: t = título por defecto, s = instrucción por defecto,
- f(s,items) = ejercicio corregible, o p(m,title) = bloque libre (sin corrección).
- Para añadir un tipo nuevo basta con añadir una entrada aquí. */
-let rid=0;
+/* --- Registro de módulos: f(s,items,m) = corregible · p(m,title) = bloque libre --- */
 const MOD={
- lectura:{t:'Lesen & Hören',p:(m,title)=>{
-  const k=++rid,a=m.items||[],b=document.createElement('section');b.className='rd';
+ lectura:{p:(m,title)=>{
+  const k=++rid,a=m.items,b=document.createElement('section');b.className='rd';
   b.innerHTML=`<h2>${esc(title)}</h2>
-  <div class="row"><button class="p" data-say="${esc(a.join(' '))}">▶ Todo</button><button class="pz">⏸ Pausar</button><button class="st">⏹ Detener</button>
-  <label><input type="radio" name="spd${k}" value="1" checked> Normal</label><label><input type="radio" name="spd${k}" value="0.65"> Lenta</label>
-  <label><input type="checkbox" class="af"> Audio primero (ocultar texto)</label></div>
-  <div class="txt">${a.map(p=>`<p>${p.split(/(?<=[.!?])\s+/).map(s=>s.split(/\s+/).map(w=>`<span class="w">${esc(w)}</span>`).join(' ')+` <button class="sp" data-say="${esc(s)}">🔊</button>`).join(' ')} <button class="sp" data-say="${esc(p)}">🔊 Párrafo</button></p>`).join('')}</div>
-  <div class="tip">Toca una palabra para ver su traducción.</div>
-  <div class="gl"><b>Glosario:</b> ${Object.entries(S.glosario||{}).map(([k,v])=>esc(k)+' ('+esc(v)+')').join(' · ')}</div>`;
+  <div class="row"><button class="p" data-say="${esc(a.join(' '))}">${t('playall')}</button><button class="pz">${t('pause')}</button><button class="st">${t('stop')}</button>
+  <label><input type="radio" name="spd${k}" value="1" checked> ${t('normal')}</label><label><input type="radio" name="spd${k}" value="0.65"> ${t('slow')}</label>
+  <label><input type="checkbox" class="af"> ${t('audiofirst')}</label></div>
+  <div class="txt">${a.map(p=>`<p>${p.split(/(?<=[.!?])\s+/).map(s=>s.split(/\s+/).map(w=>`<span class="w">${esc(w)}</span>`).join(' ')+` <button class="sp" data-say="${esc(s)}">🔊</button>`).join(' ')} <button class="sp" data-say="${esc(p)}">${t('para')}</button></p>`).join('')}</div>
+  <div class="tip">${t('wordtip')}</div>
+  <div class="gl"><b>${t('glos')}</b> ${Object.entries(S.glosario||{}).map(([k,v])=>esc(k)+' ('+esc(v)+')').join(' · ')}</div>`;
   $('app').appendChild(b);
   const pz=b.querySelector('.pz');
   b.querySelector('.af').onchange=e=>b.querySelector('.txt').classList.toggle('blur',e.target.checked);
-  pz.onclick=()=>{if(!('speechSynthesis' in window))return;if(speechSynthesis.paused){speechSynthesis.resume();pz.textContent='⏸ Pausar'}else{speechSynthesis.pause();pz.textContent='▶ Continuar'}};
-  b.querySelector('.st').onclick=()=>{if('speechSynthesis' in window)speechSynthesis.cancel();pz.textContent='⏸ Pausar'};
+  pz.onclick=()=>{if(!('speechSynthesis' in window))return;if(speechSynthesis.paused){speechSynthesis.resume();pz.textContent=t('pause')}else{speechSynthesis.pause();pz.textContent=t('resume')}};
+  b.querySelector('.st').onclick=()=>{if('speechSynthesis' in window)speechSynthesis.cancel();pz.textContent=t('pause')};
  }},
- richtigFalsch:{t:'Richtig oder Falsch',s:'',f:(s,a)=>a.forEach((it,i)=>{
-  const n='r'+(u++);
-  const o=s.add(`${i+1}. ${esc(it.frase)}<br><label><input type="radio" name="${n}" value="Richtig"> Richtig</label><label><input type="radio" name="${n}" value="Falsch"> Falsch</label>`,{q:it.frase,sol:it.respuesta?'Richtig':'Falsch',rule:it.regla,pista:it.pista});
-  o.get=()=>(o.el.querySelector('input:checked')||{}).value||'';o.ok=x=>x===o.sol})},
- preguntas:{t:'Fragen zum Text',s:'Responde con una frase completa en alemán.',f:(s,a)=>a.forEach((it,i)=>
-  tx(s,`${i+1}. ${esc(it.pregunta)}`,{...it,frase:it.pregunta,solucion:it.modelo,regla:it.regla||'Compara tu frase con el modelo.'},x=>(it.claves||[]).every(k=>norm(x).includes(norm(k)))))},
- satzbau:{t:'Satzbau und Konnektoren',s:'Tipos de oración, conectores y orden de palabras.',f:(s,a)=>a.forEach((it,i)=>{
+ richtigFalsch:{s:'',f:(s,a)=>a.forEach((it,i)=>{
+  const n='r'+(u++),v=it.respuesta?'1':'0';
+  const o=s.add(`${i+1}. ${esc(it.frase)}<br><label><input type="radio" name="${n}" value="1"> ${esc(L.tf[0])}</label><label><input type="radio" name="${n}" value="0"> ${esc(L.tf[1])}</label>`,{q:it.frase,sol:L.tf[it.respuesta?0:1],rule:it.regla,pista:it.pista});
+  o.get=()=>(o.el.querySelector('input:checked')||{}).value||'';o.ok=x=>x===v})},
+ preguntas:{s:'answerfull',f:(s,a)=>a.forEach((it,i)=>
+  tx(s,`${i+1}. ${esc(it.pregunta)}`,{...it,frase:it.pregunta,solucion:it.modelo,regla:it.regla||'—'},x=>(it.claves||[]).every(k=>norm(x).includes(norm(k)))))},
+ satzbau:{s:'i_sat',f:(s,a,m)=>{const cats=m.categorias||L.cats;a.forEach((it,i)=>{
   const n=`${i+1}. `;
   if(it.tipo==='elegir'){
    const opts='<option value=""></option>'+it.opciones.map(x=>`<option>${esc(x)}</option>`).join(''),f=esc(it.frase);
    const o=s.add(n+(f.includes('___')?f.replace('___',`<select>${opts}</select>`):`${f} <select>${opts}</select>`),{q:it.frase,sol:it.solucion,rule:it.regla,pista:it.pista});
    const sl=o.el.querySelector('select');o.get=()=>sl.value;o.ok=x=>norm(x)===norm(o.sol)}
   else if(it.tipo==='clasificar'){
-   const o=s.add(`${n}<b>${esc(it.palabra)}</b> → <select><option value=""></option>${CATS.map((c,j)=>`<option value="${j}">${c}</option>`).join('')}</select>`,{q:'Clasificar: '+it.palabra,sol:CATS[it.categoria],rule:it.regla,pista:it.pista});
+   const o=s.add(`${n}<b>${esc(it.palabra)}</b> → <select><option value=""></option>${cats.map((c,j)=>`<option value="${j}">${esc(c)}</option>`).join('')}</select>`,{q:t('classify')+' '+it.palabra,sol:cats[it.categoria],rule:it.regla,pista:it.pista});
    const sl=o.el.querySelector('select');o.get=()=>sl.value;o.ok=x=>+x===it.categoria}
   else if(it.tipo==='unir')tx(s,n+esc(it.frases.join(' + ')),{...it,frase:it.frases.join(' + ')},eq(it),it.conector);
-  else tx(s,n+esc(it.frase),it,eq(it),'corregir')})},
- ordenar:{t:'Sätze ordnen',s:'Toca los bloques en orden; toca uno colocado para devolverlo.',f:(s,a)=>a.forEach((it,i)=>{
+  else tx(s,n+esc(it.frase),it,eq(it),'corregir')})}},
+ ordenar:{s:'i_ord',f:(s,a)=>a.forEach((it,i)=>{
   const o=s.add(`${i+1}.<div class="pool"></div><div class="ans"></div>`,{q:it.bloques.join(' | '),sol:it.solucion,rule:it.regla,pista:it.pista});
   const P=o.el.querySelector('.pool'),N=o.el.querySelector('.ans');
   sh(it.bloques).forEach(w=>{const b=document.createElement('button');b.textContent=w;b.onclick=()=>(b.parentNode===P?N:P).appendChild(b);P.appendChild(b)});
   o.get=()=>[...N.children].map(b=>b.textContent).join(' ');o.ok=eq(it)})},
- huecos:{t:'Lückentext',s:'Completa los huecos.',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it)))},
- pasado:{t:'Vergangenheit',s:'Pasa la frase al tiempo indicado.',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.tiempo))},
- traducir:{t:'Übersetzen',s:'Traduce al alemán.',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.etiqueta))},
- dictado:{t:'Diktat',s:'Escucha y escribe lo que oyes (cuentan las mayúsculas).',f:(s,a)=>a.forEach((f,i)=>{
-  const o=tx(s,`${i+1}. <button class="sp" data-say="${esc(f)}">🔊</button> <button class="sp" data-say="${esc(f)}" data-r="0.6">🐢 Lento</button>`,{frase:f,solucion:f,regla:'Revisa ortografía y mayúsculas de los sustantivos.'},x=>strip(x)===strip(f));o.dict=1})},
- vocabulario:{t:'Vokabeln',p:(m,title)=>{const b=document.createElement('section');
-  b.innerHTML=`<h2>${esc(title)}</h2><p class="sub">${esc(m.instruccion||'Toca la tarjeta para girarla.')}</p><div class="cards">`+(m.items||[]).map(v=>`<div class="card" onclick="this.classList.toggle('f')"><b>${esc(v.de)}</b> <button class="sp" data-say="${esc(v.de)}">🔊</button><div class="bk">${esc(v.es)}${v.plural?'<br><i>'+esc(v.plural)+'</i>':''}</div></div>`).join('')+'</div>';
+ huecos:{s:'i_hue',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it)))},
+ pasado:{s:'i_pas',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.tiempo))},
+ traducir:{s:'i_tra',f:(s,a)=>a.forEach((it,i)=>tx(s,`${i+1}. ${esc(it.frase)}`,it,eq(it),it.etiqueta))},
+ dictado:{s:'i_dic',f:(s,a)=>a.forEach((f,i)=>{
+  const o=tx(s,`${i+1}. <button class="sp" data-say="${esc(f)}">🔊</button> <button class="sp" data-say="${esc(f)}" data-r="0.6">${t('slowbtn')}</button>`,{frase:f,solucion:f,regla:L.dictRule},x=>L.caseDict?strip(x)===strip(f):norm(x)===norm(f));o.dict=1})},
+ vocabulario:{p:(m,title)=>{const b=document.createElement('section');
+  b.innerHTML=`<h2>${esc(title)}</h2><p class="sub">${esc(m.instruccion||t('flip'))}</p><div class="cards">`+m.items.map(v=>`<div class="card" onclick="this.classList.toggle('f')"><b>${esc(term(v))}</b> <button class="sp" data-say="${esc(term(v))}">🔊</button><div class="bk">${esc(v.es)}${v.plural?'<br><i>'+esc(v.plural)+'</i>':''}</div></div>`).join('')+'</div>';
   $('app').appendChild(b)}}
 };
 
-/* Formato antiguo (claves fijas) → lista de módulos, para que los JSON viejos sigan funcionando */
-const legacy=d=>['lectura','richtigFalsch','preguntas','satzbau','ordenar','huecos','pasado','dictado','vocabulario'].filter(k=>d[k]&&d[k].length).map(k=>({tipo:k,items:d[k]}));
-
-/* ---------- Construcción de la sesión ---------- */
+/* --- Construcción de la sesión --- */
 function render(d){
- S=d;secs=[];sid=Date.now();if('speechSynthesis' in window)speechSynthesis.cancel();
- $('app').innerHTML='';$('tema').textContent=d.tema||'Sesión cargada';
- GL={};Object.entries(d.glosario||{}).forEach(([k,v])=>{const l=k.toLowerCase();GL[l]=v;GL[l.replace(/^(der|die|das)\s+/,'')]=v});
- const er=Object.values(LS.get('de_err',{})).sort((a,b)=>b.n-a.n).slice(0,4);
- if(er.length){const s=document.createElement('section');s.innerHTML='<h2>0 · Repaso de errores recurrentes</h2><p class="sub">Toca para ver la solución.</p>'+er.map(e=>`<details><summary>${esc(e.q)}</summary>${esc(e.sol)}${e.rule?' — '+esc(e.rule):''}</details>`).join('');$('app').appendChild(s)}
+ S=d;CODE=d.idioma||'de';L=LANGS[CODE];secs=[];sid=Date.now();say.w=0;
+ if('speechSynthesis' in window)speechSynthesis.cancel();
+ $('app').innerHTML='';$('tema').textContent=(d.tema||t('loaded'))+' · '+L.name;
+ GL=Core.glossary(d.glosario,L);
+ const er=Core.top(Store.get(CODE+'_err',{}),4);
+ if(er.length){const s=document.createElement('section');s.innerHTML=`<h2>${t('errs0')}</h2><p class="sub">${t('tap')}</p>`+er.map(e=>`<details><summary>${esc(e.q)}</summary>${esc(e.sol)}${e.rule?' — '+esc(e.rule):''}</details>`).join('');$('app').appendChild(s)}
 
- (d.modulos||legacy(d)).forEach((m,i)=>{
+ d.modulos.forEach((m,i)=>{
   const R=MOD[m.tipo];
-  if(!R){const s=document.createElement('section');s.innerHTML=`<p class="sub">Módulo desconocido: «${esc(m.tipo)}» (se omite).</p>`;$('app').appendChild(s);return}
-  if(!(m.items&&m.items.length))return;
-  const title=(i+1)+' · '+(m.titulo||R.t);
-  if(R.p)R.p(m,title);else section(title,m.instruccion??R.s,s=>R.f(s,m.items));
+  if(!R)return;
+  const title=(i+1)+' · '+(m.titulo||L.titles[m.tipo]||m.tipo);
+  if(R.p)R.p(m,title);else section(title,m.instruccion??(R.s?t(R.s):''),s=>R.f(s,m.items,m));
  });
 
  const f=document.createElement('section');
- f.innerHTML='<h2>Resultado</h2><p class="sc2" id="score"></p><div class="row"><button class="p" id="ca">✔ Comprobar todo</button><button id="cp">📋 Copiar mis respuestas</button></div><p class="sub">Pega tus respuestas en el chat para recibir la corrección detallada.</p>';
+ f.innerHTML=`<h2>${t('result')}</h2><p class="sc2" id="score"></p><div class="row"><button class="p" id="ca">${t('checkall')}</button><button id="cp">${t('copyans')}</button></div><p class="sub">${t('pasteback')}</p>`;
  $('app').appendChild(f);
- $('ca').onclick=()=>{let n=0,t=0;secs.forEach(s=>{const r=check(s);n+=r.n;t+=r.t});
-  $('score').textContent=`Total: ${n}/${t} (${t?Math.round(100*n/t):0}%) · `+secs.map(s=>s.title.replace(/^\d+ · /,'')+' '+s.last.n+'/'+s.last.t).join(' · ');
-  const p=LS.get('de_prog',[]).filter(x=>x.id!==sid);p.push({id:sid,f:new Date().toLocaleDateString('es'),tema:S.tema||'',n,t});LS.set('de_prog',p)};
- $('cp').onclick=()=>copy(`MIS RESPUESTAS – ${S.tema||''}\n`+secs.map(s=>'\n'+s.title+'\n'+s.items.map((o,i)=>`${i+1}. ${o.q} → ${o.get()||'(sin respuesta)'}`).join('\n')).join('\n'));
+ $('ca').onclick=()=>{let n=0,tt=0;secs.forEach(s=>{const r=check(s);n+=r.n;tt+=r.t});
+  $('score').textContent=`${t('total')}: ${n}/${tt} (${tt?Math.round(100*n/tt):0}%) · `+secs.map(s=>s.title.replace(/^\d+ · /,'')+' '+s.last.n+'/'+s.last.t).join(' · ');
+  const p=Store.get(CODE+'_prog',[]).filter(x=>x.id!==sid);p.push({id:sid,f:new Date().toLocaleDateString(UIL),tema:S.tema||'',n,t:tt});Store.set(CODE+'_prog',p)};
+ $('cp').onclick=()=>copy(`${t('myans')} – ${S.tema||''}\n`+secs.map(s=>'\n'+s.title+'\n'+s.items.map((o,i)=>`${i+1}. ${o.q} → ${o.get()||t('noans')}`).join('\n')).join('\n'));
 }
 
-/* ---------- Subir JSON, progreso y errores ---------- */
+/* --- Carga y validación de la sesión --- */
+function load(raw){let d;
+ try{raw=raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');d=JSON.parse(raw)}catch(e){msg([t('badjson')+' ('+e.message+')'],1);return false}
+ d=Core.migrate(d);const {E,W}=Core.validate(d);
+ if(E.length){msg(E,1);return false}
+ Store.set('last',d);render(d);msg(W,0);window.scrollTo(0,0);return true}
 $('up').onclick=()=>$('file').click();
-function load(t){try{t=t.trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');const d=JSON.parse(t);if(!Array.isArray(d.modulos)&&!d.lectura)throw 0;LS.set('de_last',d);$('pe').textContent='';render(d);window.scrollTo(0,0);return true}catch(x){const m='⚠ No es una sesión válida (JSON mal formado, o falta "modulos").';$('tema').textContent=m;$('pe').textContent=m;return false}}
 $('file').onchange=e=>{const fl=e.target.files[0];if(!fl)return;const r=new FileReader();r.onload=()=>load(r.result);r.readAsText(fl);e.target.value=''};
 $('pg').onclick=()=>{const b=$('pbox'),o=b.style.display==='block';b.style.display=o?'none':'block';if(!o)$('pt').focus()};
 $('pc').onclick=()=>{$('pbox').style.display='none'};
 $('pl').onclick=()=>{if(load($('pt').value)){$('pt').value='';$('pbox').style.display='none'}};
+
+/* --- Progreso y errores (por idioma) --- */
 $('stats').onclick=()=>{const b=$('statbox');if(b.style.display==='block'){b.style.display='none';return}
- const pr=LS.get('de_prog',[]),er=Object.values(LS.get('de_err',{})).sort((a,b)=>b.n-a.n);
- b.innerHTML=`<b>Sesiones completadas: ${pr.length}</b><br>`+pr.slice(-5).reverse().map(p=>`${esc(p.f)} · ${esc(p.tema)} · ${p.n}/${p.t}`).join('<br>')+'<br><b>Errores recurrentes:</b><br>'+(er.slice(0,8).map(e=>`${e.n}× ${esc(e.q)} → ${esc(e.sol)}`).join('<br>')||'—')+'<div class="row"><button id="ce">Copiar resumen de errores</button><button id="cl">Borrar historial</button></div>';
- b.style.display='block';
- $('ce').onclick=()=>copy('RESUMEN DE ERRORES\n'+er.slice(0,15).map(e=>`- (${e.n}×) [${e.sec}] ${e.q} → correcto: ${e.sol}${e.rule?' ('+e.rule+')':''}`).join('\n'));
- $('cl').onclick=function(){if(this.dataset.s){try{localStorage.removeItem('de_err');localStorage.removeItem('de_prog')}catch(e){}b.style.display='none'}else{this.dataset.s=1;this.textContent='Pulsa otra vez para confirmar'}}};
-const last=LS.get('de_last',null);if(last&&(last.modulos||last.lectura))render(last);
+ let h='';
+ for(const c in LANGS){const pr=Store.get(c+'_prog',[]),er=Core.top(Store.get(c+'_err',{}),8);if(!pr.length&&!er.length)continue;
+  h+=`<p><b>${esc(LANGS[c].name)} · ${t('sessions',pr.length)}</b><br>`+pr.slice(-5).reverse().map(p=>`${esc(p.f)} · ${esc(p.tema)} · ${p.n}/${p.t}`).join('<br>')+`<br><b>${t('recurring')}</b><br>`+(er.map(e=>`${e.n}× ${esc(e.q)} → ${esc(e.sol)}`).join('<br>')||'—')+`</p><div class="row"><button data-ce="${c}">${t('copyerr')}</button><button data-cl="${c}">${t('clear')}</button></div>`}
+ b.innerHTML=h||t('nodata');b.style.display='block'};
+$('statbox').onclick=e=>{const x=e.target.closest('button');if(!x)return;
+ if(x.dataset.ce){const c=x.dataset.ce;copy(t('errsum')+' ('+LANGS[c].name+')\n'+Core.top(Store.get(c+'_err',{}),15).map(e=>`- (${e.n}×) [${e.sec}] ${e.q} → ${e.sol}${e.rule?' ('+e.rule+')':''}`).join('\n'))}
+ if(x.dataset.cl){if(x.dataset.s){Store.del(x.dataset.cl+'_err');Store.del(x.dataset.cl+'_prog');$('statbox').style.display='none'}else{x.dataset.s=1;x.textContent=t('confirm')}}};
+
+/* --- Copiar prompt --- */
+const prL=$('pr-l');for(const c in LANGS)prL.add(new Option(LANGS[c].name,c));
+const prLoad=()=>{$('pr-p').value=Store.get(prL.value+'_perfil','')};
+prL.onchange=prLoad;
+$('pr').onclick=()=>{const b=$('prbox'),o=b.style.display==='block';b.style.display=o?'none':'block';if(!o){prL.value=CODE;prLoad();$('pr-ok').textContent=''}};
+$('pr-x').onclick=()=>{$('prbox').style.display='none'};
+$('pr-c').onclick=()=>{const c=prL.value,perfil=$('pr-p').value.trim(),pr=Store.get(c+'_prog',[]),l=pr[pr.length-1];
+ Store.set(c+'_perfil',perfil);
+ copy(Core.buildPrompt({code:c,tema:$('pr-t').value.trim(),foco:$('pr-f').value.trim(),perfil,errs:Core.top(Store.get(c+'_err',{}),10),
+  ayer:l&&l.t?Math.round(100*l.n/l.t)+' % ('+(l.tema||l.f)+')':'',fecha:new Date().toISOString().slice(0,10)}));
+ $('pr-ok').textContent=t('pr_ok')};
+
+/* --- Arranque --- */
+applyUI();
+const last=Store.get('last',Store.get('de_last',null));
+if(last){const d=Core.migrate(last);if(!Core.validate(d).E.length)render(d)}
 </script>
 </body>
 </html>
